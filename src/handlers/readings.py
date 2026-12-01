@@ -1,7 +1,7 @@
 """POST /fields/{fieldId}/readings and GET /fields/{fieldId}/advisory.
 
 A sensor (or the farmer's app) posts a daily summary plus the last 24-48 hourly
-temperature/humidity readings. We store the reading, compute irrigation and
+temperature/humidity readings, and optionally the rain forecast for the next 24 h. We store the reading, compute irrigation and
 fungal-risk advice, save it, and send an SMS/email through SNS when action is needed.
 """
 
@@ -53,6 +53,7 @@ def build_advisory(field: dict, body: dict, now: datetime) -> dict:
         soil_moisture_pct=float(body["soil_moisture_pct"]),
         latitude=float(field["latitude"]),
         day_of_year=now.timetuple().tm_yday,
+        forecast_rain_mm=float(body.get("forecast_rain_mm", 0)),
     )
     risk = fungal.assess(readings, crop=field["crop"])
     return {"irrigation": irr.to_dict(), "fungal": risk.to_dict()}
@@ -93,7 +94,8 @@ def submit(event, context):
         "fieldId": field_id,
         "recordedAt": now.isoformat(),
         "input": {k: body[k] for k in ("t_min", "t_max", "soil_moisture_pct") if k in body}
-        | {"rainfall_mm": body.get("rainfall_mm", 0)},
+        | {"rainfall_mm": body.get("rainfall_mm", 0),
+           "forecast_rain_mm": body.get("forecast_rain_mm", 0)},
         "advisory": advisory,
         "alerted": alerted,
     }

@@ -5,6 +5,8 @@ Uses a simplified FAO-56 approach:
     needs min/max temperature, so it works with cheap field sensors.
   * Crop evapotranspiration ETc = Kc * ET0, with Kc picked by crop and growth stage.
   * A soil water balance decides whether to irrigate today and how much.
+  * Optional forecast rainfall for the next 24 h lets us skip or reduce
+    irrigation when rain is expected anyway.
 """
 
 from __future__ import annotations
@@ -28,6 +30,9 @@ SOIL_AVAILABLE_WATER = {"sandy": 70, "loam": 140, "clay": 180}
 # Fraction of available water a crop can use before it gets stressed.
 DEPLETION_FRACTION = 0.5
 
+# Share of rainfall that actually reaches the root zone (rest is runoff/evaporation).
+EFFECTIVE_RAIN_FRACTION = 0.8
+
 
 @dataclass
 class IrrigationAdvice:
@@ -37,6 +42,7 @@ class IrrigationAdvice:
     irrigate: bool
     water_mm: float
     message: str
+    forecast_rain_mm: float = 0.0
 
     def to_dict(self) -> dict:
         return {
@@ -45,6 +51,7 @@ class IrrigationAdvice:
             "soil_deficit_mm": round(self.soil_deficit_mm, 2),
             "irrigate": self.irrigate,
             "water_mm": round(self.water_mm, 1),
+            "forecast_rain_mm": round(self.forecast_rain_mm, 1),
             "message": self.message,
         }
 
@@ -95,11 +102,17 @@ def advise(
     soil_moisture_pct: float,
     latitude: float,
     day_of_year: int,
+    forecast_rain_mm: float = 0.0,
 ) -> IrrigationAdvice:
     """Return today's irrigation advice for one field.
 
     soil_moisture_pct is the share of available water still in the root zone
     (100 = field capacity, 0 = wilting point), as reported by the sensor.
+
+    forecast_rain_mm is the rain expected over the next 24 h (e.g. from a
+    weather API). Its effective part is subtracted before deciding, so a field
+    is not watered just before rain that would refill it anyway, and a field
+    that still needs water gets only what the rain will not cover.
     """
     soil = soil.lower()
     if soil not in SOIL_AVAILABLE_WATER:
@@ -110,26 +123,41 @@ def advise(
         raise ValueError("root_depth_m must be positive")
     if rainfall_mm < 0:
         raise ValueError("rainfall_mm cannot be negative")
+    if forecast_rain_mm < 0:
+        raise ValueError("forecast_rain_mm cannot be negative")
 
     et0 = hargreaves_et0(t_min, t_max, latitude, day_of_year)
     etc = crop_coefficient(crop, stage) * et0
 
     total_available = SOIL_AVAILABLE_WATER[soil] * root_depth_m
     current_deficit = total_available * (1 - soil_moisture_pct / 100)
-    # Only ~80% of rain actually reaches the root zone (rest is runoff/evaporation).
-    effective_rain = 0.8 * rainfall_mm
+    effective_rain = EFFECTIVE_RAIN_FRACTION * rainfall_mm
     deficit_tomorrow = max(0.0, current_deficit + etc - effective_rain)
+    effective_forecast = EFFECTIVE_RAIN_FRACTION * forecast_rain_mm
+    deficit_after_forecast = max(0.0, deficit_tomorrow - effective_forecast)
     threshold = DEPLETION_FRACTION * total_available
+
+    if deficit_after_forecast >= threshold:
+        msg = (
+            f"Irrigate {deficit_after_forecast:.0f} mm today: the root zone will be "
+            f"{deficit_after_forecast / total_available:.0%} depleted by tomorrow"
+        )
+        if forecast_rain_mm > 0:
+            msg += f" even after the {forecast_rain_mm:.0f} mm of rain forecast"
+        return IrrigationAdvice(et0, etc, deficit_tomorrow, True, deficit_after_forecast,
+                                msg + ".", forecast_rain_mm)
 
     if deficit_tomorrow >= threshold:
         msg = (
-            f"Irrigate {deficit_tomorrow:.0f} mm today: the root zone will be "
-            f"{deficit_tomorrow / total_available:.0%} depleted by tomorrow."
+            f"Skip irrigation today: {forecast_rain_mm:.0f} mm of rain is forecast, which "
+            f"should bring the soil deficit down from {deficit_tomorrow:.0f} mm to "
+            f"{deficit_after_forecast:.0f} mm, below the stress level. "
+            f"Recheck tomorrow if the rain does not come."
         )
-        return IrrigationAdvice(et0, etc, deficit_tomorrow, True, deficit_tomorrow, msg)
+        return IrrigationAdvice(et0, etc, deficit_tomorrow, False, 0.0, msg, forecast_rain_mm)
 
     msg = (
         f"No irrigation needed. Soil can absorb about "
         f"{threshold - deficit_tomorrow:.0f} mm more loss before the crop is stressed."
     )
-    return IrrigationAdvice(et0, etc, deficit_tomorrow, False, 0.0, msg)
+    return IrrigationAdvice(et0, etc, deficit_tomorrow, False, 0.0, msg, forecast_rain_mm)

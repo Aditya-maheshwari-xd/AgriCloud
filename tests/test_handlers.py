@@ -81,6 +81,21 @@ def test_submit_reading_and_fetch_latest(aws):
     assert json.loads(latest["body"])["recordedAt"] == item["recordedAt"]
 
 
+def test_forecast_rain_skips_irrigation_alert(aws):
+    from handlers import readings
+    field_id = _create_field()
+    reading = {"t_min": 26, "t_max": 36, "soil_moisture_pct": 35, "rainfall_mm": 0,
+               "forecast_rain_mm": 30,
+               "hourly": [{"temp_c": 33, "humidity_pct": 55}] * 24}
+    res = readings.submit({"pathParameters": {"fieldId": field_id}, "body": json.dumps(reading)}, None)
+    assert res["statusCode"] == 201
+    item = json.loads(res["body"])
+    assert item["advisory"]["irrigation"]["irrigate"] is False
+    assert item["advisory"]["irrigation"]["forecast_rain_mm"] == 30
+    assert item["input"]["forecast_rain_mm"] == 30
+    assert item["alerted"] is False
+
+
 def test_unknown_field_returns_404(aws):
     from handlers import readings
     res = readings.latest({"pathParameters": {"fieldId": "nope"}}, None)

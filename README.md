@@ -46,6 +46,7 @@ Example reading:
   "t_min": 26, "t_max": 36,
   "soil_moisture_pct": 35,
   "rainfall_mm": 0,
+  "forecast_rain_mm": 0,
   "hourly": [{"temp_c": 22, "humidity_pct": 95}, "... 24-48 hourly values ..."]
 }
 ```
@@ -70,6 +71,7 @@ Example response (trimmed):
 - Reference evapotranspiration (ET0) from the **Hargreaves** equation – only needs min/max temperature and latitude, so cheap sensors are enough.
 - Crop water use `ETc = Kc × ET0`, with Kc by crop and stage (rice, wheat, tomato, maize, potato, cotton).
 - Soil water balance: available water depends on soil type × root depth. If tomorrow's deficit crosses 50% of available water, irrigate enough to refill. Only 80% of rainfall is counted as effective.
+- Optional `forecast_rain_mm` (rain expected in the next 24 h): its effective part is subtracted first, so irrigation is skipped when the forecast rain will keep the field out of stress, and reduced when it only covers part of the deficit.
 
 **Fungal risk** ([`src/agricloud/fungal.py`](src/agricloud/fungal.py))
 - Counts hours in the last 24 h with humidity ≥ 90% (proxy for wet leaves), weighting hours at 15–28 °C higher.
@@ -110,6 +112,6 @@ template.yaml     SAM infrastructure
 ```
 
 ## Possible next steps
-- Pull forecast rainfall from a weather API so irrigation can be skipped before expected rain
+- Fetch `forecast_rain_mm` automatically from a weather API instead of having the client send it
 - Per-farmer SNS filtering so each farmer only gets alerts for their own fields
 - Simple dashboard on top of the S3 reports (Athena + QuickSight)

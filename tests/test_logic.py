@@ -35,6 +35,37 @@ def test_rain_and_wet_soil_skip_irrigation():
     assert advice.water_mm == 0
 
 
+DRY_TOMATO = dict(
+    crop="tomato", stage="mid", soil="sandy", root_depth_m=0.6,
+    t_min=26, t_max=36, rainfall_mm=0, soil_moisture_pct=40,
+    latitude=13.0, day_of_year=120,
+)
+
+
+def test_forecast_rain_that_covers_deficit_skips_irrigation():
+    without = irrigation.advise(**DRY_TOMATO)
+    assert without.irrigate
+    # Enough rain to bring the deficit back under the stress threshold.
+    advice = irrigation.advise(**DRY_TOMATO, forecast_rain_mm=20)
+    assert not advice.irrigate
+    assert advice.water_mm == 0
+    assert "Skip irrigation" in advice.message
+    assert advice.to_dict()["forecast_rain_mm"] == 20
+
+
+def test_light_forecast_rain_reduces_irrigation_amount():
+    without = irrigation.advise(**DRY_TOMATO)
+    advice = irrigation.advise(**DRY_TOMATO, forecast_rain_mm=2)
+    assert advice.irrigate
+    assert advice.water_mm == pytest.approx(without.water_mm - 0.8 * 2)
+    assert "rain forecast" in advice.message
+
+
+def test_negative_forecast_rain_is_rejected():
+    with pytest.raises(ValueError, match="forecast_rain_mm"):
+        irrigation.advise(**DRY_TOMATO, forecast_rain_mm=-1)
+
+
 def test_unknown_crop_is_rejected():
     with pytest.raises(ValueError, match="unknown crop"):
         irrigation.crop_coefficient("banana", "mid")
