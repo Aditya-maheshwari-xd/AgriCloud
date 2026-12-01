@@ -1,0 +1,174 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: AgriCloud - serverless smart farming advisory (irrigation + fungal risk)
+
+Parameters:
+  Stage:
+    Type: String
+    Default: dev
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: Optional email to subscribe to field alerts
+
+Conditions:
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    CodeUri: src/
+    MemorySize: 256
+    Timeout: 10
+    Tracing: Active
+    Environment:
+      Variables:
+        FIELDS_TABLE: !Ref FieldsTable
+        READINGS_TABLE: !Ref ReadingsTable
+        ALERTS_TOPIC_ARN: !Ref AlertsTopic
+        REPORTS_BUCKET: !Ref ReportsBucket
+        LOG_LEVEL: INFO
+
+Resources:
+  Api:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: !Ref Stage
+      Cors:
+        AllowOrigin: "'*'"
+        AllowHeaders: "'Content-Type'"
+        AllowMethods: "'GET,POST,OPTIONS'"
+
+  FieldsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: fieldId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: fieldId, KeyType: HASH }
+
+  ReadingsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: fieldId, AttributeType: S }
+        - { AttributeName: recordedAt, AttributeType: S }
+      KeySchema:
+        - { AttributeName: fieldId, KeyType: HASH }
+        - { AttributeName: recordedAt, KeyType: RANGE }
+
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: AgriCloud
+
+  AlertEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  ReportsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: expire-old-reports, Status: Enabled, ExpirationInDays: 365 }
+
+  CreateFieldFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.fields.create
+      Policies:
+        - DynamoDBWritePolicy: { TableName: !Ref FieldsTable }
+      Events:
+        Api:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Path: /fields, Method: post }
+
+  GetFieldFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.fields.get
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref FieldsTable }
+      Events:
+        Api:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Path: /fields/{fieldId}, Method: get }
+
+  SubmitReadingFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.readings.submit
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref FieldsTable }
+        - DynamoDBWritePolicy: { TableName: !Ref ReadingsTable }
+        - SNSPublishMessagePolicy: { TopicName: !GetAtt AlertsTopic.TopicName }
+      Events:
+        Api:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Path: /fields/{fieldId}/readings, Method: post }
+
+  LatestAdvisoryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.readings.latest
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref FieldsTable }
+        - DynamoDBReadPolicy: { TableName: !Ref ReadingsTable }
+      Events:
+        Api:
+          Type: Api
+          Properties: { RestApiId: !Ref Api, Path: /fields/{fieldId}/advisory, Method: get }
+
+  DailyReportFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.report.handler
+      Timeout: 60
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref ReadingsTable }
+        - S3WritePolicy: { BucketName: !Ref ReportsBucket }
+      Events:
+        Daily:
+          Type: Schedule
+          Properties:
+            Schedule: cron(30 0 * * ? *)  # 06:00 IST
+            Description: Export yesterday's advisories to S3
+
+  SubmitErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Readings Lambda is throwing errors
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - { Name: FunctionName, Value: !Ref SubmitReadingFunction }
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+Outputs:
+  ApiUrl:
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/${Stage}"
+  ReportsBucketName:
+    Value: !Ref ReportsBucket
+  AlertsTopicArn:
+    Value: !Ref AlertsTopic

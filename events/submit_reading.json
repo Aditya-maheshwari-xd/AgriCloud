@@ -1,0 +1,6 @@
+{
+  "pathParameters": {
+    "fieldId": "REPLACE_WITH_FIELD_ID"
+  },
+  "body": "{\"t_min\": 26, \"t_max\": 36, \"soil_moisture_pct\": 35, \"rainfall_mm\": 0, \"hourly\": [{\"temp_c\": 22, \"humidity_pct\": 95}, {\"temp_c\": 22, \"humidity_pct\": 95}, {\"temp_c\": 22, \"humidity_pct\": 95}, {\"temp_c\": 22, \"humidity_pct\": 95}, {\"temp_c\": 22, \"humidity_pct\": 95}, {\"temp_c\": 22, \"humidity_pct\": 95}, {\"temp_c\": 22, \"humidity_pct\": 95}, {\"temp_c\": 22, \"humidity_pct\": 95}, {\"temp_c\": 22, \"humidity_pct\": 95}, {\"temp_c\": 22, \"humidity_pct\": 95}, {\"temp_c\": 33, \"humidity_pct\": 55}, {\"temp_c\": 33, \"humidity_pct\": 55}, {\"temp_c\": 33, \"humidity_pct\": 55}, {\"temp_c\": 33, \"humidity_pct\": 55}, {\"temp_c\": 33, \"humidity_pct\": 55}, {\"temp_c\": 33, \"humidity_pct\": 55}, {\"temp_c\": 33, \"humidity_pct\": 55}, {\"temp_c\": 33, \"humidity_pct\": 55}, {\"temp_c\": 33, \"humidity_pct\": 55}, {\"temp_c\": 33, \"humidity_pct\": 55}, {\"temp_c\": 33, \"humidity_pct\": 55}, {\"temp_c\": 33, \"humidity_pct\": 55}, {\"temp_c\": 33, \"humidity_pct\": 55}, {\"temp_c\": 33, \"humidity_pct\": 55}]}"
+}
